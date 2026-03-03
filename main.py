@@ -1,60 +1,108 @@
-import pygame as pg
-from utils import mapping
+from noteplayer import NotePlayer
 
-pg.init()
+from notes import Note
+import random
+player = NotePlayer()
 
-class Game:
-    def __init__(self, size=(800, 800), fps=60):
-        self.FPS = fps
-        self.window = pg.display.set_mode(size)
-        self.SCREEN_SCALE = 2
-        self.screen = pg.Surface((size[0] // self.SCREEN_SCALE, size[1] // self.SCREEN_SCALE))
-        self.clock = pg.time.Clock()
+SCALE = ["c#", "d#", "e#", "f#", "g#", "a#", "b#"]
+def random_note():
+    pitch = random.choice(SCALE)
+    octave = random.choice("45")
+    duration = random.choice([0.5, 0.5, 0.5, 1, 1, 1, 2, 2, 0.25,0.25,0.25,0.25])
+    return Note(pitch + octave, duration)
 
-        self.scale = 50
-        self.map = mapping.csv_to_map("map.csv", self.scale)
-        self.movable = pg.Rect(self.scale, self.scale, self.scale, self.scale)
-        self.moving = False
-        self.copy_pos = (0, 0)
-        self.x_offset = 0
-        self.y_offset = 0
+def random_song(length=20) -> list:
+    return [random_note() for _ in range(length)]
+
+def interval_fitness():
+    score = 0
+    boredom = 0
+    last_interval = None
+    song_intervals = player.list_intervals()
+    for i in range(len(song_intervals)):
+        if i + 2 < len(song_intervals):
+            thirds = song_intervals[i:i+3]
+            if thirds == ["U", "P4", "P5"] or thirds == ["U", "P5", "U"]:
+                score += 20
+            if thirds == ["U", "U", "U"]:
+                score -= 10
+            if "Greater" in thirds:
+                score -= 20
+        if song_intervals[i] in ("m2", "M2"):
+            score += 10
+        if song_intervals[i] == last_interval:
+            boredom += 1
+        else:
+            boredom = 0
+
+        if boredom > 3:
+            score -= 2
+        last_interval = song_intervals[i]
+    last_interval = player.get_notes()[0].interval(player.get_notes()[-1])
+    if last_interval in ("U", "O"):
+        score += 50
+    return score
+
+def rhythm_fitness():
+
+    score = 0
+    rhythm_intervals = [note.duration for note in player.get_notes()]
+    for i in range(len(rhythm_intervals) - 1):
+        if abs(rhythm_intervals[i] - rhythm_intervals[i+1]) > 1:
+            score -= 10
+        else:
+            score += 10
+
+    return score
+
+def fitness(song):
+    player.load(song)
+
+    score = 0
+
+    score += rhythm_fitness()
+    score += interval_fitness()
+
+    return score
 
 
-    def run(self):
-        while True:
-            for event in pg.event.get():
-                if event.type == pg.QUIT:
-                    pg.quit()
-                    quit()
-                if event.type == pg.MOUSEBUTTONDOWN:
-                    mx = event.pos[0] // self.SCREEN_SCALE
-                    my = event.pos[1] // self.SCREEN_SCALE
-                    # check if the cursor is on the movable box, make the box track the cursor
-                    if self.movable.collidepoint(mx, my):
-                        self.moving = True
-                        self.copy_pos = (mx, my)
-                        self.x_offset = self.movable.x - self.copy_pos[0]
-                        self.y_offset = self.movable.y - self.copy_pos[1]
-                if event.type == pg.MOUSEBUTTONUP:
-                    self.moving = False
+def crossover(parent1, parent2):
+    child = []
+    for i in range(min(len(parent1), len(parent2))):
+        child.append(random.choice([parent1[i], parent2[i]]))
+    return child
 
-                if event.type == pg.KEYDOWN:
-                    self.__init__()
-
-            self.window.fill((0, 0, 0))
-            self.window.blit(pg.transform.scale(self.screen, (self.window.get_width(), self.window.get_height())), (0, 0))
-            self.screen.fill((100, 100, 100))
-            for i in self.map:
-                pg.draw.rect(self.screen, i[1], i[0])
-
-            if self.moving:
-                current_pos = pg.mouse.get_pos()
-
-                self.movable.x = current_pos[0] // self.SCREEN_SCALE + self.x_offset
-                self.movable.y = current_pos[1] // self.SCREEN_SCALE + self.y_offset
-            pg.draw.rect(self.screen, (255, 0, 0), self.movable)
-            pg.display.flip()
-            self.clock.tick(self.FPS)
+def mutate(song):
+    mutation_rate = 0.2
+    const = []
+    for i in range(len(song)):
+        if random.random() < mutation_rate:
+            const.append(random_note())
+        else:
+            const.append(song[i])
+    return const
 
 
-Game().run()
+solutions = [random_song() for _ in range(10000)]
+last = []
+for i in range(10000):
+    ranked_solutions = [[fitness(s), s] for s in solutions]
+    ranked_solutions.sort(reverse=True, key=lambda x: x[0])
+    if ranked_solutions[0][0] >= 410:
+        last = ranked_solutions[0][1]
+        break
+
+    best_solutions = ranked_solutions[:100]
+    print(f"Best Gen {i} Solution: {best_solutions[0]}")
+
+    new_gen = []
+    for _ in range(10000):
+        e1, e2 = [e[1] for e in random.choices(best_solutions, k=2)]
+        child = mutate(crossover(e1, e2))
+        new_gen.append(child)
+    solutions = new_gen
+
+player.load(last)
+player.save()
+
+
